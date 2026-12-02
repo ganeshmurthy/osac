@@ -43,6 +43,13 @@ var _ = Describe("WorkloadCluster authorization", func() {
 			Organization: []any{"provider"},
 			RealmAccess:  map[string]any{"roles": []any{"cloud-provider-reader"}},
 		}
+		platformAdmin := &AuthContext{
+			Username:     "platform-admin",
+			AuthMethod:   "jwt",
+			Groups:       []any{"admins"},
+			Organization: []any{"provider"},
+			RealmAccess:  map[string]any{"roles": []any{"user"}},
+		}
 
 		methods := []string{
 			"/osac.public.v1.WorkloadClusters/List",
@@ -65,5 +72,9 @@ var _ = Describe("WorkloadCluster authorization", func() {
 		decision, err := evaluator.Evaluate(ctx, admin, "/osac.public.v1.WorkloadClusters/Delete")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(decision.Allowed).To(BeFalse())
+
+		decision, err = evaluator.Evaluate(ctx, platformAdmin, "/osac.public.v1.WorkloadClusters/Delete")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(decision.Allowed).To(BeTrue())
 	})
 })

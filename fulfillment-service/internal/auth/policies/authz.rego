@@ -591,7 +591,7 @@ legacy_allow if {
   grpc_method == "/osac.public.v1.SelfSubjectAccessReviews/Create"
 }
 
-# WorkloadClusters are provider-global and intentionally have no Delete grant.
+# Cloud Provider Admins can manage provider-global WorkloadClusters, but cannot delete them.
 legacy_allow if {
   is_cloud_provider_admin
   grpc_method in {
@@ -600,6 +600,11 @@ legacy_allow if {
     "/osac.public.v1.WorkloadClusters/Create",
     "/osac.public.v1.WorkloadClusters/Update",
   }
+}
+
+is_cloud_provider_admin_workload_cluster_delete if {
+  is_cloud_provider_admin
+  grpc_method == "/osac.public.v1.WorkloadClusters/Delete"
 }
 
 # Tenant admins can manage catalog items, users, identity providers,
@@ -696,9 +701,10 @@ legacy_allow if {
   }
 }
 
-# Allow everything to admins:
+# Allow everything to admins, except the restricted Cloud Provider Admin operation above.
 legacy_allow if {
   is_admin
+  not is_cloud_provider_admin_workload_cluster_delete
 }
 
 # The CSI driver identity may only manage volumes through the private Volume API
