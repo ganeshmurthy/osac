@@ -65,8 +65,8 @@ func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetPhase() != "Pending" || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
-		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
+	if statusValue.GetPhase() != "Active" || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
 	}
 	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetId() != "tenant-a-access-policy" {
 		t.Fatalf("AuthPolicy status = %v", statusValue.GetAuthPolicies())

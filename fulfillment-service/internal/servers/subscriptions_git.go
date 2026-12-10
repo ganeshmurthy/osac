@@ -203,12 +203,17 @@ func qualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, err
 		if name == "" || strings.Contains(name, "/") {
 			return nil, status.Errorf(codes.InvalidArgument, "spec.owner.groups[%d] %q is not a valid group name", i, group)
 		}
-		qualified := org + "/" + name
-		if _, ok := seen[qualified]; ok {
+		// OpenShift OAuth groups (e.g. system:cluster-admins) stay unprefixed so the
+		// rh-ai portal Authorino policies match kubeadmin / cluster-admins tokens.
+		qualifiedName := name
+		if !strings.HasPrefix(name, "system:") {
+			qualifiedName = org + "/" + name
+		}
+		if _, ok := seen[qualifiedName]; ok {
 			continue
 		}
-		seen[qualified] = struct{}{}
-		out = append(out, qualified)
+		seen[qualifiedName] = struct{}{}
+		out = append(out, qualifiedName)
 	}
 	return out, nil
 }

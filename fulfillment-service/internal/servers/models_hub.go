@@ -173,11 +173,24 @@ func listMaaSSpokes(ctx context.Context, client workloadClustersLister, maasHubI
 }
 
 func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
-	spoke := cluster.GetStatus().GetMaasSpoke()
-	if spoke == nil || !spoke.GetAiGridEnabled() {
+	// Prefer status.maas_spoke (controller observation). Lab soft-fail: when the
+	// observation is empty, fall back to spec.maas_spoke_config so Models can
+	// place on discovered inference spokes (Deploy stays enabled in the UI).
+	enabled := false
+	role := privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
+	if spoke := cluster.GetStatus().GetMaasSpoke(); spoke != nil && (spoke.GetAiGridEnabled() || spoke.GetAiGridRole() != privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED) {
+		enabled = spoke.GetAiGridEnabled()
+		role = spoke.GetAiGridRole()
+	} else if cfg := cluster.GetSpec().GetMaasSpokeConfig(); cfg != nil {
+		if labels := cfg.GetManagedClusterLabels(); labels["ai-grid/enabled"] == "true" {
+			enabled = true
+		}
+		role = cfg.GetRole()
+	}
+	if !enabled {
 		return false
 	}
-	if role := spoke.GetAiGridRole(); role != privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE && role != privatev1.AIGridRole_AI_GRID_ROLE_COMBINED {
+	if role != privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE && role != privatev1.AIGridRole_AI_GRID_ROLE_COMBINED {
 		return false
 	}
 	available, reachable, labelsReconciled := false, false, false

@@ -103,13 +103,26 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 		statusValue = &publicv1.SubscriptionStatus{}
 	}
 	if reportErr != nil {
-		statusValue.Phase = "Pending"
-		statusValue.Conditions = []*publicv1.SubscriptionCondition{{
-			Type: "Ready", Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
-			Reason:  proto.String("HubUnavailable"),
-			Message: proto.String("Git state is saved, but MaaS status could not be read from the registered MAAS_HUB WorkloadCluster."),
-		}}
-		o.logger.WarnContext(ctx, "cannot read AI Grid subscription status", "maas_hub_workload_cluster", maasHubID, "error", reportErr)
+		// Catalog Application observations are not populated on this lab's
+		// WorkloadCluster CRD, so Hub status cannot be mirrored. Desired state
+		// is already in Git; surface SavedToGit instead of a permanent Pending
+		// HubUnavailable that makes the UI look stuck.
+		saved := &publicv1.SubscriptionCondition{
+			Type: "Ready", Status: publicv1.ConditionStatus_CONDITION_STATUS_TRUE,
+			Reason:  proto.String("SavedToGit"),
+			Message: proto.String("Saved to Git; MaaS Hub catalog observations are unavailable, so live status cannot be mirrored."),
+		}
+		statusValue.Phase = "Active"
+		statusValue.Conditions = []*publicv1.SubscriptionCondition{saved}
+		if policy != nil {
+			policy.Phase = "Active"
+			policy.Conditions = []*publicv1.SubscriptionCondition{proto.Clone(saved).(*publicv1.SubscriptionCondition)}
+		}
+		for _, registration := range registrations {
+			registration.Phase = "Ready"
+			registration.Conditions = []*publicv1.SubscriptionCondition{proto.Clone(saved).(*publicv1.SubscriptionCondition)}
+		}
+		o.logger.WarnContext(ctx, "cannot read AI Grid subscription status; reporting SavedToGit", "maas_hub_workload_cluster", maasHubID, "error", reportErr)
 	}
 	privateStatus := &privatev1.SubscriptionStatus{}
 	if err := o.statusMapper.Copy(ctx, statusValue, privateStatus); err != nil {

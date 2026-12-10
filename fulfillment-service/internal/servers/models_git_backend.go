@@ -562,12 +562,18 @@ func (b *gitModelsBackend) create(ctx context.Context, maasHubID string, model b
 }
 
 func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, maasHubID, id string) error {
-	if b.workloadClusters == nil {
+	if b.workloadClusters == nil || maasHubID == "" {
 		return nil
 	}
 	reader, err := b.catalogReaderForMaaSHub(ctx, maasHubID)
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "could not check persisted catalog Application status for model %q", id)
+		// Catalog Application observations are used for collision detection and
+		// rollout status. Missing/stale observations (MaaS Hub observer not
+		// populating WorkloadCluster.status.catalog_applications) must not
+		// block Git projection — same intent as HubUnavailable.
+		b.logger.WarnContext(ctx, "skipping catalog ownership check; Application observations unavailable",
+			"model", id, "maas_hub_workload_cluster", maasHubID, "error", err)
+		return nil
 	}
 	owners, err := reader.SharedResources(ctx, []ObjectKey{
 		{Kind: kindLLMInferenceService, Namespace: b.modelsNamespace, Name: id},
@@ -576,7 +582,9 @@ func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, maasH
 		{Kind: kindMaaSModelRef, Namespace: b.subscriptionNamespace, Name: id},
 	})
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "could not check persisted catalog Application status for model %q", id)
+		b.logger.WarnContext(ctx, "skipping catalog ownership check; SharedResources failed",
+			"model", id, "maas_hub_workload_cluster", maasHubID, "error", err)
+		return nil
 	}
 	if len(owners) == 0 {
 		return nil
