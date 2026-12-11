@@ -114,6 +114,21 @@ func RegisteredMaaSHubID(ctx context.Context, client privatev1.WorkloadClustersC
 	return registeredMaaSHubID(ctx, workloadClustersClientLister{client: client})
 }
 
+// errCatalogObservationsUnavailable reports that the registered MaaS Hub
+// WorkloadCluster carries no (or stale) catalog Application observations, e.g.
+// on lab clusters whose WorkloadCluster CRD never populates
+// status.catalog_applications. Callers that only need observations for
+// best-effort checks may soft-fail (log and continue) on this sentinel; every
+// other error from catalogStatusReaderForMaaSHub is a real failure and must
+// be surfaced.
+var errCatalogObservationsUnavailable = status.Error(codes.Unavailable, "AI Grid catalog Application observations are not available from Fulfillment")
+
+// aiGridSpokeEnabledLabel is the managed-cluster label, mirrored into
+// spec.maas_spoke_config.managed_cluster_labels (and observed as
+// status.maas_spoke.ai_grid_enabled by the hub controller), that marks a
+// spoke eligible for Model placement.
+const aiGridSpokeEnabledLabel = "ai-grid/enabled"
+
 func catalogStatusReaderForMaaSHub(ctx context.Context, client workloadClustersLister, maasHubID string) (*CatalogStatusReader, error) {
 	hub, err := registeredMaaSHub(ctx, client)
 	if err != nil {
@@ -125,7 +140,7 @@ func catalogStatusReaderForMaaSHub(ctx context.Context, client workloadClustersL
 	observation := hub.GetStatus().GetCatalogApplications()
 	if observation == nil || observation.GetObservedAt() == nil ||
 		time.Since(observation.GetObservedAt().AsTime()) > catalogApplicationsObservationMaxAge {
-		return nil, status.Error(codes.Unavailable, "AI Grid catalog Application observations are not available from Fulfillment")
+		return nil, errCatalogObservationsUnavailable
 	}
 	return NewCatalogStatusReader(observation.GetApplications(), CatalogApps{
 		Namespace:     envOrDefault("AI_GRID_CATALOG_APP_NAMESPACE", DefaultCatalogAppNamespace),
@@ -173,16 +188,19 @@ func listMaaSSpokes(ctx context.Context, client workloadClustersLister, maasHubI
 }
 
 func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
-	// Prefer status.maas_spoke (controller observation). Lab soft-fail: when the
-	// observation is empty, fall back to spec.maas_spoke_config so Models can
-	// place on discovered inference spokes (Deploy stays enabled in the UI).
+	// Prefer status.maas_spoke (the controller's observation); it is
+	// authoritative once present, including an explicitly observed disabled
+	// state, which spec.maas_spoke_config cannot override. Lab soft-fail: when
+	// the observation is empty (spoke reconciler not deployed), fall back to
+	// declared spec.maas_spoke_config intent so Models can place on discovered
+	// inference spokes (Deploy stays enabled in the UI).
 	enabled := false
 	role := privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
 	if spoke := cluster.GetStatus().GetMaasSpoke(); spoke != nil && (spoke.GetAiGridEnabled() || spoke.GetAiGridRole() != privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED) {
 		enabled = spoke.GetAiGridEnabled()
 		role = spoke.GetAiGridRole()
 	} else if cfg := cluster.GetSpec().GetMaasSpokeConfig(); cfg != nil {
-		if labels := cfg.GetManagedClusterLabels(); labels["ai-grid/enabled"] == "true" {
+		if labels := cfg.GetManagedClusterLabels(); labels[aiGridSpokeEnabledLabel] == "true" {
 			enabled = true
 		}
 		role = cfg.GetRole()
