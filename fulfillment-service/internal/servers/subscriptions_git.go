@@ -187,6 +187,16 @@ func validateSubscriptionMetadata(meta *publicv1.Metadata) error {
 	return nil
 }
 
+// systemGroupAllowlist lists cluster-scoped OpenShift OAuth groups that may be
+// granted Subscription access without tenant org qualification. Bare names
+// keep Authorino policies matching kubeadmin / cluster-admin tokens. Any other
+// system:* group is rejected: tenants must not be able to grant themselves
+// arbitrary cluster identities.
+var systemGroupAllowlist = map[string]struct{}{
+	"system:cluster-admins": {},
+	"system:masters":        {},
+}
+
 func qualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, error) {
 	org := spec.GetOrganization().GetId()
 	groups := spec.GetOwner().GetGroups()
@@ -203,11 +213,15 @@ func qualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, err
 		if name == "" || strings.Contains(name, "/") {
 			return nil, status.Errorf(codes.InvalidArgument, "spec.owner.groups[%d] %q is not a valid group name", i, group)
 		}
-		// OpenShift OAuth groups (e.g. system:cluster-admins) stay unprefixed so the
-		// rh-ai portal Authorino policies match kubeadmin / cluster-admins tokens.
-		qualifiedName := name
-		if !strings.HasPrefix(name, "system:") {
-			qualifiedName = org + "/" + name
+		// Allowlisted OpenShift OAuth groups (e.g. system:cluster-admins) stay
+		// unprefixed so the rh-ai portal Authorino policies match kubeadmin /
+		// cluster-admins tokens; every other group is qualified with the org.
+		qualifiedName := org + "/" + name
+		if strings.HasPrefix(name, "system:") {
+			if _, ok := systemGroupAllowlist[name]; !ok {
+				return nil, status.Errorf(codes.InvalidArgument, "spec.owner.groups[%d] %q is not an allowed system group", i, group)
+			}
+			qualifiedName = name
 		}
 		if _, ok := seen[qualifiedName]; ok {
 			continue
