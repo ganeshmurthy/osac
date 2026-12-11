@@ -58,15 +58,22 @@ type gitModelsBackend struct {
 	modelsNamespace       string
 	gridNamespace         string
 	subscriptionNamespace string
+	// catalogOwnershipSoftFail gates the lab soft-fail that skips the
+	// Model ownership check when MaaS Hub catalog observations are
+	// missing/stale (errCatalogObservationsUnavailable). Default on; set
+	// AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL=0 to make missing observations
+	// block creates again in environments that rely on collision detection.
+	catalogOwnershipSoftFail bool
 }
 
 func newGitModelsBackend(writer gitops.Writer, logger *slog.Logger) *gitModelsBackend {
 	return &gitModelsBackend{
-		writer:                writer,
-		logger:                logger,
-		modelsNamespace:       envOrDefault("AI_GRID_MODELS_NAMESPACE", "ai-grid-internal-models"),
-		gridNamespace:         envOrDefault("AI_GRID_GRID_NAMESPACE", "redhat-ai-grid"),
-		subscriptionNamespace: envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", "models-as-a-service"),
+		writer:                   writer,
+		logger:                   logger,
+		modelsNamespace:          envOrDefault("AI_GRID_MODELS_NAMESPACE", "ai-grid-internal-models"),
+		gridNamespace:            envOrDefault("AI_GRID_GRID_NAMESPACE", "redhat-ai-grid"),
+		subscriptionNamespace:    envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", "models-as-a-service"),
+		catalogOwnershipSoftFail: envBoolOrDefault("AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL", true),
 	}
 }
 
@@ -574,7 +581,7 @@ func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, maasH
 	}
 	reader, err := b.catalogReaderForMaaSHub(ctx, maasHubID)
 	if err != nil {
-		if errors.Is(err, errCatalogObservationsUnavailable) {
+		if errors.Is(err, errCatalogObservationsUnavailable) && b.catalogOwnershipSoftFail {
 			// Lab soft-fail: the only thing observations feed here is collision
 			// detection. Missing/stale observations (MaaS Hub observer not
 			// populating WorkloadCluster.status.catalog_applications) must not

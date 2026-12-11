@@ -184,6 +184,48 @@ func TestIsEligibleModelPlacementFallsBackToSpecWhenUnobserved(t *testing.T) {
 	}
 }
 
+func TestIsEligibleModelPlacementSpecFallbackCanBeDisabled(t *testing.T) {
+	// With AI_GRID_SPOKE_SPEC_FALLBACK=0 (spokeSpecFallbackEnabled false),
+	// eligibility must come from controller observations only: unobserved
+	// spokes are ineligible even when their spec declares inference intent.
+	saved := spokeSpecFallbackEnabled
+	spokeSpecFallbackEnabled = false
+	defer func() { spokeSpecFallbackEnabled = saved }()
+
+	unobserved := privatev1.WorkloadCluster_builder{
+		Id:       "spoke-a",
+		Metadata: privatev1.Metadata_builder{Name: "spoke-a"}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{
+			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+				ManagedClusterLabels: map[string]string{"ai-grid/enabled": "true"},
+				Role:                 privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+			}.Build(),
+		}.Build(),
+		Status: privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{
+			privatev1.WorkloadClusterCondition_builder{Type: "Available", Status: "True"}.Build(),
+			privatev1.WorkloadClusterCondition_builder{Type: "Unreachable", Status: "False"}.Build(),
+			privatev1.WorkloadClusterCondition_builder{Type: "LabelsReconciled", Status: "True"}.Build(),
+		}}.Build(),
+	}.Build()
+	if isEligibleModelPlacement(unobserved) {
+		t.Fatal("unobserved spoke eligible while spec fallback is disabled, want false")
+	}
+	// Observed spokes keep working regardless of the gate.
+	observed := privatev1.WorkloadCluster_builder{
+		Id:       "spoke-b",
+		Metadata: privatev1.Metadata_builder{Name: "spoke-b"}.Build(),
+		Status: privatev1.WorkloadClusterStatus_builder{
+			MaasSpoke: privatev1.MaasSpokeObservation_builder{
+				AiGridEnabled: true, AiGridRole: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+			}.Build(),
+			Conditions: unobserved.GetStatus().GetConditions(),
+		}.Build(),
+	}.Build()
+	if !isEligibleModelPlacement(observed) {
+		t.Fatal("observed inference spoke ineligible while spec fallback is disabled, want true")
+	}
+}
+
 func placementWorkloadCluster(
 	name, role string, enabled bool, available, reachable, labelsReconciled, location, site string,
 ) *privatev1.WorkloadCluster {

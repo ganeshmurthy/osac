@@ -372,6 +372,24 @@ func TestGitModelsBackendCreateSoftFailsWhenCatalogObservationsMissing(t *testin
 	}
 }
 
+func TestGitModelsBackendCreateBlocksMissingObservationsWhenSoftFailDisabled(t *testing.T) {
+	// With AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL=0 (catalogOwnershipSoftFail
+	// false), missing observations must block the create again: environments
+	// that rely on collision detection cannot silently lose the check.
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
+	backend.catalogOwnershipSoftFail = false
+	backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+		maasHubWorkloadClusterWithObservations("hub-id", nil),
+	}}
+	_, err := backend.create(context.Background(), "hub-id", testBackendModel("granite-3b"))
+	if err == nil {
+		t.Fatal("create succeeded with missing observations while soft-fail is disabled, want Unavailable")
+	}
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("create error = %v, want Unavailable", err)
+	}
+}
+
 func TestGitModelsBackendCreateFailsWhenWorkloadClusterListFails(t *testing.T) {
 	// A real read failure (hub unreachable, permission error) must still block
 	// the create: soft-fail applies only to missing catalog observations.

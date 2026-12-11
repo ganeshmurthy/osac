@@ -129,6 +129,13 @@ var errCatalogObservationsUnavailable = status.Error(codes.Unavailable, "AI Grid
 // spoke eligible for Model placement.
 const aiGridSpokeEnabledLabel = "ai-grid/enabled"
 
+// spokeSpecFallbackEnabled gates the lab soft-fail that infers Model
+// placement eligibility from spec.maas_spoke_config when the controller has
+// not observed status.maas_spoke. Enabled by default so lab clusters without
+// the spoke reconciler stay usable; set AI_GRID_SPOKE_SPEC_FALLBACK=0 in
+// environments where eligibility must come from controller observations only.
+var spokeSpecFallbackEnabled = envBoolOrDefault("AI_GRID_SPOKE_SPEC_FALLBACK", true)
+
 func catalogStatusReaderForMaaSHub(ctx context.Context, client workloadClustersLister, maasHubID string) (*CatalogStatusReader, error) {
 	hub, err := registeredMaaSHub(ctx, client)
 	if err != nil {
@@ -190,16 +197,17 @@ func listMaaSSpokes(ctx context.Context, client workloadClustersLister, maasHubI
 func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
 	// Prefer status.maas_spoke (the controller's observation); it is
 	// authoritative once present, including an explicitly observed disabled
-	// state, which spec.maas_spoke_config cannot override. Lab soft-fail: when
-	// the observation is empty (spoke reconciler not deployed), fall back to
-	// declared spec.maas_spoke_config intent so Models can place on discovered
-	// inference spokes (Deploy stays enabled in the UI).
+	// state, which spec.maas_spoke_config cannot override. Lab soft-fail,
+	// gated by spokeSpecFallbackEnabled: when the observation is empty (spoke
+	// reconciler not deployed), fall back to declared spec.maas_spoke_config
+	// intent so Models can place on discovered inference spokes (Deploy stays
+	// enabled in the UI).
 	enabled := false
 	role := privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
 	if spoke := cluster.GetStatus().GetMaasSpoke(); spoke != nil && (spoke.GetAiGridEnabled() || spoke.GetAiGridRole() != privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED) {
 		enabled = spoke.GetAiGridEnabled()
 		role = spoke.GetAiGridRole()
-	} else if cfg := cluster.GetSpec().GetMaasSpokeConfig(); cfg != nil {
+	} else if cfg := cluster.GetSpec().GetMaasSpokeConfig(); cfg != nil && spokeSpecFallbackEnabled {
 		if labels := cfg.GetManagedClusterLabels(); labels[aiGridSpokeEnabledLabel] == "true" {
 			enabled = true
 		}
